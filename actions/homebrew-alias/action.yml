@@ -42,8 +42,10 @@ runs:
         set -euo pipefail
         render="$ACTION_PATH/alias.sh"
         modernize="$ACTION_PATH/modernize.sh"
+        ordering="$ACTION_PATH/order.sh"
         [ -f "$render" ] || { echo "::error::alias.sh not found at $render"; exit 1; }
         [ -f "$modernize" ] || { echo "::error::modernize.sh not found at $modernize"; exit 1; }
+        [ -f "$ordering" ] || { echo "::error::order.sh not found at $ordering"; exit 1; }
         # pilot item (a): the canonical cask MUST be present in dist/ — a missing
         # one means goreleaser didn't render it (skip_upload misconfig or build
         # gap). Hard-fail rather than push a partial tap.
@@ -68,6 +70,14 @@ runs:
         # the same modern cask so a future release cannot restore warnings.
         normalized="$tmp/${CANONICAL_TOKEN}.rb"
         bash "$modernize" render "$CANONICAL_FILE" > "$normalized"
+
+        # Release runs for consecutive tags can finish out of order, so never
+        # replace a newer cask with an older one.
+        order="$(bash "$ordering" compare "$dest/${CANONICAL_TOKEN}.rb" "$normalized")"
+        if [ "$order" = older ]; then
+          echo "::notice::tap already holds a newer ${CANONICAL_TOKEN} cask; skipping this older release"
+          exit 0
+        fi
 
         # canonical: normalized copy
         cp "$normalized" "$dest/${CANONICAL_TOKEN}.rb"

@@ -150,6 +150,8 @@ jobs:
         shell: bash
       - run: bash actions/homebrew-alias/test_alias.sh
         shell: bash
+      - run: bash actions/homebrew-alias/test_order.sh
+        shell: bash
 
   # goreleaser-config preflight (replace_existing_artifacts + cask skip_upload).
   release-preflight:

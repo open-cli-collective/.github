@@ -86,4 +86,6 @@ Multi-binary Chocolatey packages live under
 Call either reusable workflow with `manifest-path` and `working-directory`
 when those files are not at their defaults. `release.yml` builds once, then
 runs each declared Homebrew, Chocolatey, Winget, Linux-package, and Keychain
-probe channel per binary.
+probe channel per binary. Release runs for consecutive tags can finish out of
+order, so the Homebrew channel never replaces a newer cask in the tap with an
+older one.
