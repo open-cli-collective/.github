@@ -73,11 +73,17 @@ runs:
 
         # Release runs for consecutive tags can finish out of order, so never
         # replace a newer cask with an older one.
-        order="$(bash "$ordering" compare "$dest/${CANONICAL_TOKEN}.rb" "$normalized")"
-        if [ "$order" = older ]; then
-          echo "::notice::tap already holds a newer ${CANONICAL_TOKEN} cask; skipping this older release"
-          exit 0
-        fi
+        # Assign first: set -e does not see a failed substitution inside a here-string.
+        ordered="$(bash "$ordering" compare "$dest/${CANONICAL_TOKEN}.rb" "$normalized")"
+        read -r order have want <<< "$ordered"
+        case "$order" in
+          older)
+            echo "::notice::tap holds ${CANONICAL_TOKEN} $have; skipping older release $want"
+            exit 0 ;;
+          unordered)
+            echo "::notice::cannot order ${CANONICAL_TOKEN} versions $have (tap) and $want; writing $want" ;;
+          *) echo "${CANONICAL_TOKEN}: $order (tap $have, release $want)" ;;
+        esac
 
         # canonical: normalized copy
         cp "$normalized" "$dest/${CANONICAL_TOKEN}.rb"
