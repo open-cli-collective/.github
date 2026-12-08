@@ -419,32 +419,68 @@ def test_upgrade_generated_manifests_updates_schema_and_checks_types(tmp_path):
         assert yaml.safe_load(content)["ManifestVersion"] == "1.28.0"
 
 
-def test_submit_manifest_pr_builds_tree_on_upstream_head(monkeypatch, tmp_path):
-    manifest = tmp_path / "OpenCLICollective.example.yaml"
-    manifest.write_text("content")
-    calls = []
+def _fork_api(calls, *, fork_extra=None, compare_status="ahead"):
     def api(url, token, method="GET", payload=None):
         calls.append((url, token, method, payload))
         if url.endswith("/user"): return {"login": "alice"}
-        if url.endswith("/repos/alice/winget-pkgs"): return {"parent": {"full_name": "microsoft/winget-pkgs"}}
+        if url.endswith("/repos/alice/winget-pkgs"): return {"parent": {"full_name": "microsoft/winget-pkgs"}, "default_branch": "main", **(fork_extra or {})}
         if url.endswith("/repos/microsoft/winget-pkgs"): return {"default_branch": "master"}
-        if "/git/ref/heads/" in url: return {"object": {"sha": "base"}}
-        if url.endswith("/git/commits/base"): return {"tree": {"sha": "base-tree"}}
+        if url.endswith("/repos/microsoft/winget-pkgs/git/ref/heads/master"): return {"object": {"sha": "upstream-head"}}
+        if url.endswith("/repos/alice/winget-pkgs/git/ref/heads/main"): return {"object": {"sha": "fork-head"}}
+        if "/repos/microsoft/winget-pkgs/compare/fork-head...upstream-head" in url: return {"status": compare_status}
+        if url.endswith("/repos/alice/winget-pkgs/git/commits/fork-head"): return {"tree": {"sha": "fork-tree"}}
         if url.endswith("/git/trees"): return {"sha": "new-tree"}
         if url.endswith("/git/commits"): return {"sha": "new-commit"}
         if url.endswith("/git/refs"): return {}
         if url.endswith("/pulls"): return {"html_url": "https://github.com/microsoft/winget-pkgs/pull/1"}
         raise AssertionError(url)
-    monkeypatch.setattr(winget_submit, "github_api", api)
+    return api
+
+
+@pytest.mark.parametrize("compare_status", ["ahead", "identical"])
+def test_submit_manifest_pr_builds_on_the_fork_branch(monkeypatch, tmp_path, compare_status):
+    manifest = tmp_path / "OpenCLICollective.example.yaml"
+    manifest.write_text("content")
+    calls = []
+    monkeypatch.setattr(winget_submit, "github_api", _fork_api(calls, compare_status=compare_status))
     result = winget_submit.submit_manifest_pr("OpenCLICollective.example", "1.2.3", [manifest], "token", new_package=True)
     assert result.endswith("/1")
-    tree = next(c[3] for c in calls if c[0].endswith("/git/trees"))
-    assert tree["base_tree"] == "base-tree"
-    assert tree["tree"][0]["path"] == "manifests/o/OpenCLICollective/example/1.2.3/OpenCLICollective.example.yaml"
+    tree_call = next(c for c in calls if c[0].endswith("/git/trees"))
+    assert tree_call[0] == "https://api.github.com/repos/alice/winget-pkgs/git/trees"
+    assert tree_call[3]["base_tree"] == "fork-tree"
+    assert tree_call[3]["tree"][0]["path"] == "manifests/o/OpenCLICollective/example/1.2.3/OpenCLICollective.example.yaml"
     commit = next(c[3] for c in calls if c[0].endswith("/git/commits"))
-    assert commit["parents"] == ["base"]
+    assert commit["parents"] == ["fork-head"]
+    ref = next(c for c in calls if c[0].endswith("/git/refs"))
+    assert ref[0] == "https://api.github.com/repos/alice/winget-pkgs/git/refs" and ref[3]["sha"] == "new-commit"
     pr = next(c[3] for c in calls if c[0].endswith("/pulls"))
     assert pr["base"] == "master" and pr["head"].startswith("alice:")
+
+
+@pytest.mark.parametrize("compare_status", ["behind", "diverged"])
+def test_submit_manifest_pr_refuses_fork_branch_with_its_own_commits(monkeypatch, tmp_path, compare_status):
+    manifest = tmp_path / "OpenCLICollective.example.yaml"
+    manifest.write_text("content")
+    calls = []
+    monkeypatch.setattr(winget_submit, "github_api", _fork_api(calls, compare_status=compare_status))
+    with pytest.raises(winget_submit.SubmitError, match="alice/winget-pkgs main has commits that are not in microsoft/winget-pkgs master"):
+        winget_submit.submit_manifest_pr("OpenCLICollective.example", "1.2.3", [manifest], "token", new_package=False)
+    assert [c[2] for c in calls if c[2] != "GET"] == []
+
+
+def test_submit_manifest_pr_uses_upstream_branch_name_when_fork_reports_none(monkeypatch, tmp_path):
+    manifest = tmp_path / "OpenCLICollective.example.yaml"
+    manifest.write_text("content")
+    calls = []
+    api = _fork_api(calls, fork_extra={"default_branch": None})
+    def with_master(url, token, method="GET", payload=None):
+        if url.endswith("/repos/alice/winget-pkgs/git/ref/heads/master"):
+            calls.append((url, token, method, payload))
+            return {"object": {"sha": "fork-head"}}
+        return api(url, token, method, payload)
+    monkeypatch.setattr(winget_submit, "github_api", with_master)
+    winget_submit.submit_manifest_pr("OpenCLICollective.example", "1.2.3", [manifest], "token", new_package=False)
+    assert any(c[0].endswith("/repos/alice/winget-pkgs/git/ref/heads/master") for c in calls)
 
 
 def test_missing_package_without_bootstrap_fails_before_release_lookup(monkeypatch):
@@ -618,6 +654,7 @@ def test_submit_manifest_pr_uses_explicit_upstream_only_for_test(monkeypatch, tm
                 return {"parent": {"full_name": "microsoft/winget-pkgs"}}
             return {"default_branch": "master"}
         if "/git/ref/heads/" in url: return {"object": {"sha": "base"}}
+        if "/compare/base...base" in url: return {"status": "identical"}
         if url.endswith("/git/commits/base"): return {"tree": {"sha": "base-tree"}}
         if url.endswith("/git/trees"): return {"sha": "tree"}
         if url.endswith("/git/commits"): return {"sha": "commit"}
