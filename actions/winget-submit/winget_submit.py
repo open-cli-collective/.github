@@ -337,7 +337,11 @@ def github_api(url: str, token: str, method: str = "GET", payload=None):
 
 
 def submit_manifest_pr(package_id: str, version: str, files: list[Path], token: str, *, new_package: bool, upstream_repo: str = "microsoft/winget-pkgs", expected_fork_parent: str = "microsoft/winget-pkgs"):
-    """Create an upstream PR from a fresh tree based on the current upstream commit."""
+    """Open an upstream PR whose one commit adds the manifests on the fork's default branch.
+
+    Raises SubmitError when that branch has commits the upstream default branch
+    lacks, since the PR would then carry them along with the manifests.
+    """
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", package_id) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+-]*", version):
         raise SubmitError("invalid package ID or version")
     api = "https://api.github.com"
@@ -364,8 +368,20 @@ def submit_manifest_pr(package_id: str, version: str, files: list[Path], token: 
         raise SubmitError(f"{user}/winget-pkgs is not a fork of {expected_fork_parent}")
     upstream = github_api(f"{api}/repos/{upstream_repo}", token)
     base = upstream["default_branch"]
-    head = github_api(f"{api}/repos/{upstream_repo}/git/ref/heads/{quote(base, safe='')}", token)["object"]["sha"]
-    commit = github_api(f"{api}/repos/{upstream_repo}/git/commits/{head}", token)
+    upstream_head = github_api(f"{api}/repos/{upstream_repo}/git/ref/heads/{quote(base, safe='')}", token)["object"]["sha"]
+    # Build on the fork's branch, not the upstream head. A branch on the upstream
+    # head carries every upstream commit the fork lacks, and GitHub refuses the
+    # ref (404) when one of them edits .github/workflows and the token has no
+    # workflow permission. On the fork's branch the only new commit is ours.
+    fork_branch = fork.get("default_branch") or base
+    head = github_api(f"{fork_url}/git/ref/heads/{quote(fork_branch, safe='')}", token)["object"]["sha"]
+    comparison = github_api(f"{api}/repos/{upstream_repo}/compare/{head}...{upstream_head}?per_page=1", token)
+    if comparison.get("status") not in ("ahead", "identical"):
+        raise SubmitError(
+            f"{user}/winget-pkgs {fork_branch} has commits that are not in {upstream_repo} {base}; "
+            f"reset it to an upstream commit so the pull request carries only the manifests"
+        )
+    commit = github_api(f"{fork_url}/git/commits/{head}", token)
     manifest_path = f"{package_id_to_winget_path(package_id)}/{version}"
     tree = [{"path": f"{manifest_path}/{f.name}", "mode": "100644", "type": "blob", "content": f.read_text(encoding="utf-8")} for f in files]
     tree_sha = github_api(f"{fork_url}/git/trees", token, "POST", {"base_tree": commit["tree"]["sha"], "tree": tree})["sha"]
