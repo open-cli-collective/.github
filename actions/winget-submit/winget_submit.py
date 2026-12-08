@@ -337,7 +337,11 @@ def github_api(url: str, token: str, method: str = "GET", payload=None):
 
 
 def submit_manifest_pr(package_id: str, version: str, files: list[Path], token: str, *, new_package: bool, upstream_repo: str = "microsoft/winget-pkgs", expected_fork_parent: str = "microsoft/winget-pkgs"):
-    """Create an upstream PR from a fresh tree based on the current upstream commit."""
+    """Open an upstream PR whose one commit adds the manifests on the fork's default branch.
+
+    Raises SubmitError when that branch has commits the upstream default branch
+    lacks, since the PR would then carry them along with the manifests.
+    """
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", package_id) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+-]*", version):
         raise SubmitError("invalid package ID or version")
     api = "https://api.github.com"
