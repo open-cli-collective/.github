@@ -71,18 +71,25 @@ bash gate.sh validate-version "3"     >/dev/null 2>&1 && bad "reject 3"      || 
 # --- release commit gate: release, intentional skip, and fail-loud invalid subject ---
 CCHECK="../conventional-commit/check.sh"
 check_rc() {
-  local mode="$1" message="$2" output rc
-  if output="$(bash "$CCHECK" "$mode" "$message" 2>&1)"; then rc=0; else rc=$?; fi
+  local output rc
+  if output="$(bash "$CCHECK" "$@" 2>&1)"; then rc=0; else rc=$?; fi
   printf '%s\n' "$rc|$output"
 }
 expect_rc() {
   local label="$1" expected="$2" result rc
-  result="$(check_rc "$3" "$4")"
+  result="$(check_rc "${@:3}")"
   rc="${result%%|*}"
   if [ "$rc" -eq "$expected" ]; then ok "$label"; else bad "$label (rc=$rc)"; fi
 }
 expect_rc "feat release" 0 release-gate "feat: ship it"
 expect_rc "fix release" 0 release-gate "fix(scope)!: stop the bug"
+expect_rc "perf skips by default" 1 release-gate "perf: reduce latency"
+expect_rc "perf explicitly disabled" 1 release-gate "perf(ui): reduce latency" false
+expect_rc "perf enabled" 0 release-gate "perf: reduce latency" true
+expect_rc "scoped perf enabled" 0 release-gate "perf(playback): preload selections" true
+expect_rc "breaking perf enabled" 0 release-gate "perf(ui)!: change layout" true
+expect_rc "malformed perf rejected" 2 release-gate "perf:no space" true
+expect_rc "docs still skip with perf enabled" 1 release-gate "docs: update the guide" true
 expect_rc "docs skip" 1 release-gate "docs: update the guide"
 expect_rc "refactor skip" 1 release-gate "refactor(core): simplify the path"
 expect_rc "ci skip" 1 release-gate "ci: update automation"

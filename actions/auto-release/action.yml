@@ -26,6 +26,10 @@ inputs:
   after-sha:
     description: "github.sha"
     required: true
+  release-perf:
+    description: "Also release conventional perf commits when the path gate passes"
+    required: false
+    default: "false"
   commit-message:
     description: "head commit message (subject line is gated)"
     required: true
@@ -50,6 +54,7 @@ runs:
         RUN: ${{ inputs.run-number }}
         BEFORE: ${{ inputs.before-sha }}
         AFTER: ${{ inputs.after-sha }}
+        RELEASE_PERF: ${{ inputs.release-perf }}
         COMMIT_MESSAGE: ${{ inputs.commit-message }}
         ACTION_PATH: ${{ github.action_path }}
       run: |
@@ -97,7 +102,7 @@ runs:
         # --- commit gate: 0=release, 1=valid non-release skip, >1=error ---
         subject="${COMMIT_MESSAGE%%$'\n'*}"
         set +e
-        cc_out="$(bash "$ccheck" release-gate "$subject" 2>&1)"   # capture, don't suppress
+        cc_out="$(bash "$ccheck" release-gate "$subject" "${RELEASE_PERF:-false}" 2>&1)"   # capture, don't suppress
         rc=$?
         set -e
         case "$rc" in
