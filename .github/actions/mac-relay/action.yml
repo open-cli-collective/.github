@@ -1,0 +1,19 @@
+name: macOS builds
+description: Dispatch the selected macOS job
+inputs:
+  task:
+    description: Job name
+    required: true
+  parameters:
+    description: Matrix values
+    default: '{}'
+runs:
+  using: composite
+  steps:
+    - if: inputs.task == 'go-build-cross'
+      uses: ./.github/actions/mac-relay/go-build-cross
+      with:
+        parameters: ${{ inputs.parameters }}
+    - if: inputs.task != 'go-build-cross'
+      shell: bash
+      run: echo "Unknown macOS job" >&2; exit 1
