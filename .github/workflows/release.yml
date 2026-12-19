@@ -55,8 +55,28 @@ permissions:
   contents: read
 
 jobs:
+  mac-availability:
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 3
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - id: check
+        env:
+          HEARTBEAT: ${{ vars.MAC_RELAY_ONLINE_AT }}
+        run: |
+          now=$(date +%s)
+          if [[ $HEARTBEAT =~ ^[0-9]{10}$ ]] &&
+             (( 10#$HEARTBEAT <= now && now - 10#$HEARTBEAT < 90 )); then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
   goreleaser:
-    runs-on: ${{ inputs.goreleaser-runner }}
+    needs: mac-availability
+    if: ${{ !cancelled() }}
+    # Never accept an arbitrary self-hosted label from a caller.
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'release') && inputs.goreleaser-runner == 'macos-15' && needs.mac-availability.outputs.ready == 'true' && 'mac-relay-sequoia' || inputs.goreleaser-runner == 'macos-latest' && 'macos-latest' || 'macos-15' }}
     timeout-minutes: 30
     permissions:
       contents: write
