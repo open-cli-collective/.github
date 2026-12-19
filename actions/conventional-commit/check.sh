@@ -5,7 +5,7 @@
 #
 # Usage: check.sh <mode> <message>
 #   title         accept the full conventional-commit type set
-#   release-gate  accept feat|fix, skip valid non-release types, reject malformed subjects
+#   release-gate  accept feat|fix (also perf if argument 3 is true), skip valid non-release types, reject malformed subjects
 set -euo pipefail
 
 mode="${1:-}"
@@ -23,7 +23,11 @@ case "$mode" in
     pattern="$title_pattern"
     ;;
   release-gate)
-    pattern='^(feat|fix)(\([^)]+\))?!?: .+'
+    types='feat|fix'
+    if [ "${3:-false}" = true ]; then
+      types='feat|fix|perf'
+    fi
+    pattern="^($types)"'(\([^)]+\))?!?: .+'
     ;;
   *)
     echo "unknown mode: $mode (expected 'title' or 'release-gate')" >&2
@@ -31,14 +35,14 @@ case "$mode" in
     ;;
 esac
 
-if printf '%s' "$message" | grep -Eq "$pattern"; then
+if grep -Eq "$pattern" <<< "$message"; then
   exit 0
 fi
 
 # release-gate exit 1 is reserved for a valid conventional commit that is not
 # release-worthy. A malformed landed subject must fail the workflow instead of
 # being mistaken for an intentional skip.
-if [ "$mode" = "release-gate" ] && printf '%s' "$message" | grep -Eq "$title_pattern"; then
+if [ "$mode" = "release-gate" ] && grep -Eq "$title_pattern" <<< "$message"; then
   exit 1
 fi
 
